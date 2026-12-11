@@ -112,6 +112,7 @@ tap_in() { # tap the centre of the first node whose text is exactly $2 in dump f
 }
 # Status bar for screenshots (owner, 12-Dec-2026: date beside the clock): Android's demo mode hides notification
 # icons; the clock is set to the real IST time just before each picture, and the date is written after it.
+command -v convert >/dev/null || sudo apt-get install -y -qq imagemagick fonts-dejavu-core >/dev/null 2>&1 || log "WARN imagemagick install failed"
 "$ADB" shell settings put global sysui_demo_allowed 1 >/dev/null 2>&1
 demo() { "$ADB" shell am broadcast -a com.android.systemui.demo -e command "$@" >/dev/null 2>&1; }
 demo enter; demo notifications -e visible false
@@ -122,7 +123,7 @@ stamp_date() { # $1 png, $2 all-windows dump: write "Sat, 12 Dec 2026" after the
   set -- "$1" $(echo "$b" | tr '[],' '   ')
   x=$(( $4 + 22 )); h=$(( $5 - $3 )); d=$(TZ=Asia/Kolkata date '+%a, %-d %b %Y')
   convert "$1" -font DejaVu-Sans -pointsize $(( h * 28 / 100 )) -fill '#636363' -gravity NorthWest \
-    -annotate +${x}+$(( $3 + h * 35 / 100 )) "$d" "$1" 2>/dev/null || true
+    -annotate +${x}+$(( $3 + h * 35 / 100 )) "$d" "$1" 2>>"$OUT/stamp.err" || log "WARN date not drawn: $(tail -1 "$OUT/stamp.err")"
 }
 # The emulator's Bluetooth stack crashes on start ("Bluetooth keeps stopping"); switch it off.
 "$ADB" shell cmd bluetooth_manager disable >/dev/null 2>&1; "$ADB" shell settings put global bluetooth_on 0 >/dev/null 2>&1
