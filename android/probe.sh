@@ -38,6 +38,10 @@ RUNAS=""; EXTRA=""
 if [ "$MODE" = full ]; then
   bash "$HERE/net.sh" up "$TUNNEL_URL" "$TUNNEL_AUTH" || { log "FAIL tunnel up"; exit 1; }
   log "host exit ip: $(ipcheck_host)"
+  # The same path the emulator will use: user emu, plain HTTP, DNS through the redirect. Must exit from Mumbai.
+  e=$(sudo -u emu curl -s --max-time 15 'http://ip-api.com/json?fields=countryCode,city,as' 2>&1)
+  log "user emu exit ip (iptables path): ${e:-empty}"
+  echo "$e" | grep -q '"countryCode":"IN"' || { log "FAIL iptables path"; { sudo iptables -t nat -L OUTPUT -v -n; sudo iptables -L OUTPUT -v -n; tail -5 /tmp/redsocks.log; } >> "$OUT/summary.txt" 2>&1; exit 1; }
   RUNAS="sudo -u emu -H env ANDROID_SDK_ROOT=$SDK ANDROID_HOME=$SDK"
   EXTRA="-dns-server 8.8.8.8"
   sudo chmod o+rx "$SDK" 2>/dev/null || true

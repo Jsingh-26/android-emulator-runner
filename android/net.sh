@@ -28,7 +28,9 @@ up)
   sudo redsocks -c /etc/redsocks-crex.conf
   sudo iptables -t nat -A OUTPUT -m owner --uid-owner emu -p tcp ! -d 127.0.0.0/8 -j REDIRECT --to-ports 12345
   sudo iptables -t nat -A OUTPUT -m owner --uid-owner emu -p udp --dport 53 -j REDIRECT --to-ports 5353
+  sudo sysctl -qw net.ipv4.conf.all.route_localnet=1
   sudo iptables -A OUTPUT -m owner --uid-owner emu -o lo -j ACCEPT
+  sudo iptables -A OUTPUT -m owner --uid-owner emu -d 127.0.0.0/8 -j ACCEPT
   sudo iptables -A OUTPUT -m owner --uid-owner emu -j REJECT
   sudo ip6tables -A OUTPUT -m owner --uid-owner emu ! -o lo -j REJECT
   for i in $(seq 1 30); do
