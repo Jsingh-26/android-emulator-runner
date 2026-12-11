@@ -4,9 +4,12 @@
 #                ad slot here proves nothing; this only shows whether crex opens).
 #   MODE=tunnel  chisel to the bom1 sandbox, no emulator: exit IP through SOCKS, held ~4 min, then fails once stopped.
 #   MODE=full    tunnel + iptables + emulator as user emu: exit IP from inside the guest, then 3 crex loads.
+#   MODE=check   as full, but stops at the first load with a filled ad view: $OUT/best.png and $OUT/best.json
+#                (the production Android check, android/check.sh).
 # Never taps an ad. Outputs go to $OUT (uploaded as the run artifact).
 set -uo pipefail
 MODE="${MODE:?}"; OUT="${OUT:-$PWD/out}"; mkdir -p "$OUT"
+TUN=$( { [ "$MODE" = full ] || [ "$MODE" = check ]; } && echo 1 || echo 0)
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PKG=in.cricketexchange.app.cricketexchange
 IMG="system-images;android-34;google_apis_playstore;x86_64"
@@ -35,7 +38,7 @@ SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
 ls "$SDK/system-images/android-34/google_apis_playstore/x86_64/system.img" >/dev/null 2>&1 || { log "FAIL system image missing"; exit 1; }
 
 RUNAS=""; EXTRA=""
-if [ "$MODE" = full ]; then
+if [ "$TUN" = 1 ]; then
   bash "$HERE/net.sh" up "$TUNNEL_URL" "$TUNNEL_AUTH" || { log "FAIL tunnel up"; exit 1; }
   log "host exit ip: $(ipcheck_host)"
   # The same path the emulator will use: user emu, plain HTTP, DNS through the redirect. Must exit from Mumbai.
@@ -46,7 +49,7 @@ if [ "$MODE" = full ]; then
   EXTRA="-dns-server 8.8.8.8"
   sudo chmod o+rx "$SDK" 2>/dev/null || true
 fi
-AVDHOME=$([ "$MODE" = full ] && echo /home/emu/.android/avd || echo "$HOME/.android/avd")
+AVDHOME=$([ "$TUN" = 1 ] && echo /home/emu/.android/avd || echo "$HOME/.android/avd")
 $RUNAS mkdir -p "$AVDHOME"
 echo no | $RUNAS env ANDROID_AVD_HOME="$AVDHOME" "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n crex -k "$IMG" -d pixel_6 --force > "$OUT/avdmanager.log" 2>&1
 [ -f "$AVDHOME/crex.ini" ] || { log "FAIL avd not created"; cat "$OUT/avdmanager.log" | tail -5 | tee -a "$OUT/summary.txt"; exit 1; }
@@ -54,7 +57,7 @@ CFG="$AVDHOME/crex.avd/config.ini"
 $RUNAS sed -i 's/^hw.ramSize=.*/hw.ramSize=4096/; s/^PlayStore.enabled=.*/PlayStore.enabled=yes/' "$CFG"
 
 # The emulator trusts the adb key of whoever runs it; give user emu the runner's key so adb is authorised.
-if [ "$MODE" = full ]; then
+if [ "$TUN" = 1 ]; then
   "$ADB" start-server >/dev/null 2>&1
   sudo mkdir -p /home/emu/.android && sudo cp "$HOME"/.android/adbkey "$HOME"/.android/adbkey.pub /home/emu/.android/
   sudo chown -R emu:emu /home/emu/.android
@@ -68,7 +71,7 @@ until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 
 done
 log "boot took $(( $(date +%s) - t0 ))s"
 
-if [ "$MODE" = full ]; then
+if [ "$TUN" = 1 ]; then
   q='printf "GET /json?fields=countryCode,city,as HTTP/1.0\r\nHost: ip-api.com\r\n\r\n"'
   g=""
   for i in $(seq 1 18); do   # the guest's network comes up a little after boot_completed
@@ -109,7 +112,7 @@ tap_in() { # tap the centre of the first node whose text is exactly $2 in dump f
 # The emulator's Bluetooth stack crashes on start ("Bluetooth keeps stopping"); switch it off.
 "$ADB" shell cmd bluetooth_manager disable >/dev/null 2>&1; "$ADB" shell settings put global bluetooth_on 0 >/dev/null 2>&1
 
-LOADS=$([ "$MODE" = full ] && echo 3 || echo 1)
+LOADS=$([ "$TUN" = 1 ] && echo 3 || echo 1)
 for n in $(seq 1 $LOADS); do
   "$ADB" shell am force-stop $PKG; "$ADB" logcat -c
   "$ADB" shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
@@ -132,9 +135,12 @@ for n in $(seq 1 $LOADS); do
       echo "$v" | grep -q '"testAd": true' && [ -z "$(echo "$v" | grep -oE '"dialogs": \[[^]]+\]')" ] && { fill="$v"; break; }
     fi
   done
-  "$ADB" exec-out screencap -p > "$OUT/load$n.png"; dump > "$OUT/load$n.xml"; dumpall > "$OUT/load${n}_all.xml"; "$ADB" logcat -d > "$OUT/load$n.log"
+  shotat=$(date -u +%Y-%m-%dT%H:%M:%SZ); "$ADB" exec-out screencap -p > "$OUT/load$n.png"; dump > "$OUT/load$n.xml"; dumpall > "$OUT/load${n}_all.xml"; "$ADB" logcat -d > "$OUT/load$n.log"
   L="$OUT/load$n.log"; v=$(python3 "$HERE/adviews.py" "$OUT/load$n.xml")
   log "load $n: home_at=${home}s took=$(( $(date +%s) - t1 ))s taps=${taps#,} relaunch=$relaunch focus_end=$(focus) adreq=$(grep -c 'pubads.g.doubleclick.net' "$L") nofill=$(grep -c NO_FILL "$L") crash=$(grep -c 'FATAL EXCEPTION' "$L") filled_at_stop=$([ -n "$fill" ] && echo yes || echo no) views=$v validator_window=$(grep -c 'native ad validator' "$OUT/load${n}_all.xml") windows_dump=$(grep -c '<window' "$OUT/load${n}_all.xml")"
+  if [ "$MODE" = check ] && echo "$v" | grep -q '"testAd": true'; then
+    cp "$OUT/load$n.png" "$OUT/best.png"; echo "$v" > "$OUT/best.json"; echo "$shotat" > "$OUT/best.at"; break
+  fi
 done
-[ "$MODE" = full ] && bash "$HERE/net.sh" down
+[ "$TUN" = 1 ] && bash "$HERE/net.sh" down
 exit 0

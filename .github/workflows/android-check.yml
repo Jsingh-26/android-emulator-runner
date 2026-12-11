@@ -1,0 +1,28 @@
+# The production Android check. Started only by the crex checker (Vercel) with a job id; see android/check.sh.
+# Public repo: the run page is public. Secrets stay masked; no artifact is uploaded.
+name: android-check
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: job id from the crex checker
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: crex-android-check
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check
+        env:
+          JOB: ${{ inputs.job }}
+          CREX_SECRET: ${{ secrets.CREX_SECRET }}
+          CREX_BYPASS: ${{ secrets.CREX_BYPASS }}
+          GH_TOKEN: ${{ secrets.CREX_APK_TOKEN }}
+          OUT: ${{ runner.temp }}/out
+        run: bash android/check.sh
