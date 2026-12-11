@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Probes for the cloud Android route (docs/future-plan.md, "Cloud Android route"). Runs on a GitHub Actions runner.
+#   MODE=runner  KVM, RAM, emulator boot, crex installed from the release APKs with no Google account (US IP: an empty
+#                ad slot here proves nothing; this only shows whether crex opens).
+#   MODE=tunnel  chisel to the bom1 sandbox, no emulator: exit IP through SOCKS, held ~4 min, then fails once stopped.
+#   MODE=full    tunnel + iptables + emulator as user emu: exit IP from inside the guest, then 3 crex loads.
+# Never taps an ad. Outputs go to $OUT (uploaded as the run artifact).
+set -uo pipefail
+MODE="${MODE:?}"; OUT="${OUT:-$PWD/out}"; mkdir -p "$OUT"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PKG=in.cricketexchange.app.cricketexchange
+IMG="system-images;android-34;google_apis_playstore;x86_64"
+SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+ADB="$SDK/platform-tools/adb"
+log() { echo "[$(date -u +%H:%M:%S)] $*" | tee -a "$OUT/summary.txt"; }
+
+ipcheck_host() { curl -s --max-time 8 --socks5-hostname 127.0.0.1:1080 'http://ip-api.com/json?fields=countryCode,city,as'; }
+
+if [ "$MODE" = tunnel ]; then
+  "$HERE/net.sh" up "$TUNNEL_URL" "$TUNNEL_AUTH" || { log "FAIL tunnel up"; exit 1; }
+  for i in 1 2 3 4 5; do log "exit ip check $i: $(ipcheck_host)"; sleep 55; done
+  "$HERE/net.sh" down; sleep 2
+  r=$(ipcheck_host); log "after chisel stopped: '${r}' (empty = fails closed)"
+  exit 0
+fi
+
+# --- emulator modes ---
+log "nproc=$(nproc) mem=$(free -m | awk '/Mem:/{print $2" MB total, "$7" MB avail"}') kvm=$(ls -l /dev/kvm 2>&1)"
+echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
+sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1
+"$SDK/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" "$IMG" >/dev/null 2>&1 || { log "FAIL sdkmanager"; exit 1; }
+
+RUNAS=""; EXTRA=""
+if [ "$MODE" = full ]; then
+  "$HERE/net.sh" up "$TUNNEL_URL" "$TUNNEL_AUTH" || { log "FAIL tunnel up"; exit 1; }
+  log "host exit ip: $(ipcheck_host)"
+  RUNAS="sudo -u emu -H env ANDROID_SDK_ROOT=$SDK ANDROID_HOME=$SDK"
+  EXTRA="-dns-server 8.8.8.8"
+  sudo chmod o+rx "$SDK" 2>/dev/null || true
+fi
+AVDHOME=$([ "$MODE" = full ] && echo /home/emu/.android/avd || echo "$HOME/.android/avd")
+echo no | $RUNAS "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n crex -k "$IMG" -d pixel_6 --force >/dev/null
+CFG="$AVDHOME/crex.avd/config.ini"
+$RUNAS sed -i 's/^hw.ramSize=.*/hw.ramSize=4096/; s/^PlayStore.enabled=.*/PlayStore.enabled=yes/' "$CFG"
+
+t0=$(date +%s)
+$RUNAS nohup "$SDK/emulator/emulator" -avd crex -no-window -no-audio -no-boot-anim -no-snapshot \
+  -gpu swiftshader_indirect -timezone Asia/Kolkata -memory 4096 $EXTRA > "$OUT/emulator.log" 2>&1 &
+"$ADB" wait-for-device
+until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+  sleep 5; [ $(( $(date +%s) - t0 )) -gt 600 ] && { log "FAIL boot over 10 min"; exit 1; }
+done
+log "boot took $(( $(date +%s) - t0 ))s"
+
+if [ "$MODE" = full ]; then
+  g=$("$ADB" shell 'printf "GET /json?fields=countryCode,city,as HTTP/1.0\r\nHost: ip-api.com\r\n\r\n" | nc -w 8 ip-api.com 80' | tail -1)
+  log "guest exit ip: $g"
+  echo "$g" | grep -q '"countryCode":"IN"' || { log "FAIL guest ip not IN, crex not opened"; exit 1; }
+  log "reject counter: $(sudo iptables -L OUTPUT -v -n | grep REJECT | awk '{print $1" pkts"}')"
+fi
+
+# crex from the private crex repo release (read-only token secret), checksums verified
+if [ -z "${GH_TOKEN:-}" ]; then log "no CREX_APK_TOKEN secret yet: boot checked, crex not installed"; exit 0; fi
+mkdir -p apk && gh release download crex-apk-26.12.02 --repo Jsingh-26/crex --dir apk --clobber
+(cd apk && sha256sum -c "$HERE/apk.sha256") >> "$OUT/summary.txt" 2>&1 || { log "FAIL apk checksum"; exit 1; }
+"$ADB" install-multiple apk/base.apk apk/split_config.x86_64.apk apk/split_config.xxhdpi.apk >> "$OUT/summary.txt" 2>&1 \
+  || { log "FAIL install"; exit 1; }
+"$ADB" shell pm grant $PKG android.permission.POST_NOTIFICATIONS
+log "crex installed: $("$ADB" shell dumpsys package $PKG | grep -m1 versionName | tr -d '\r ')"
+
+focus() { "$ADB" shell dumpsys window | grep -m1 mCurrentFocus | grep -oE '[A-Za-z.]+/[A-Za-z.]+' | sed 's#.*/##'; }
+dump() { "$ADB" shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; "$ADB" exec-out cat /sdcard/u.xml; }
+tap_text() { # tap the centre of the first node whose text matches $1 (onboarding only, never an ad)
+  local b; b=$(dump | grep -oE "text=\"$1\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1)
+  [ -z "$b" ] && return 1
+  set -- $(echo "$b" | tr '[],' '   '); "$ADB" shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 ))
+}
+
+LOADS=$([ "$MODE" = full ] && echo 3 || echo 1)
+for n in $(seq 1 $LOADS); do
+  "$ADB" shell am force-stop $PKG; "$ADB" logcat -c
+  "$ADB" shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  home=0; skipped=no
+  for i in $(seq 1 18); do
+    sleep 5; f=$(focus)
+    [ "$f" = "HomeActivity" ] && { home=$((i*5)); break; }
+    tap_text "Skip for now" && skipped=yes
+  done
+  sleep 60
+  "$ADB" exec-out screencap -p > "$OUT/load$n.png"; dump > "$OUT/load$n.xml"; "$ADB" logcat -d > "$OUT/load$n.log"
+  L="$OUT/load$n.log"
+  log "load $n: home_at=${home}s skipped_onboarding=$skipped focus_end=$(focus) adreq=$(grep -c 'pubads.g.doubleclick.net' "$L") nofill=$(grep -c NO_FILL "$L") testdev=$(grep -c 'configured as a test device' "$L") inline=$(grep -c 'id/element_inline_banner' "$OUT/load$n.xml") banner=$(grep -c 'id/home_banner' "$OUT/load$n.xml")"
+done
+[ "$MODE" = full ] && "$HERE/net.sh" down
+exit 0

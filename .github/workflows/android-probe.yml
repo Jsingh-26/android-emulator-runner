@@ -1,0 +1,40 @@
+# Probes for the cloud Android route. Started by hand (workflow_dispatch); see android/probe.sh.
+# Public repo: run pages and artifacts are public. The tunnel password is a repo secret (TUNNEL_AUTH), set fresh
+# before each run; the crex APKs stay in the private crex repo and are read with the CREX_APK_TOKEN secret.
+name: android-probe
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: runner | tunnel | full
+        required: true
+        default: runner
+      tunnel_url:
+        description: https URL of the bom1 sandbox chisel server (tunnel/full)
+        required: false
+permissions:
+  contents: read
+concurrency: crex-android
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe
+        env:
+          MODE: ${{ inputs.mode }}
+          TUNNEL_URL: ${{ inputs.tunnel_url }}
+          TUNNEL_AUTH: ${{ secrets.TUNNEL_AUTH }}
+          GH_TOKEN: ${{ secrets.CREX_APK_TOKEN }}
+          OUT: ${{ github.workspace }}/out
+        run: bash android/probe.sh
+      - name: Results
+        if: always()
+        run: cat out/summary.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-${{ inputs.mode }}
+          path: out/
+          retention-days: 7
