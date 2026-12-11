@@ -110,6 +110,20 @@ tap_in() { # tap the centre of the first node whose text is exactly $2 in dump f
   [ -z "$b" ] && return 1
   set -- $(echo "$b" | tr '[],' '   '); "$ADB" shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 2
 }
+# Status bar for screenshots (owner, 12-Dec-2026: date beside the clock): Android's demo mode hides notification
+# icons; the clock is set to the real IST time just before each picture, and the date is written after it.
+"$ADB" shell settings put global sysui_demo_allowed 1 >/dev/null 2>&1
+demo() { "$ADB" shell am broadcast -a com.android.systemui.demo -e command "$@" >/dev/null 2>&1; }
+demo enter; demo notifications -e visible false
+clock_now() { demo clock -e hhmm "$(TZ=Asia/Kolkata date +%H%M)"; sleep 1; }
+stamp_date() { # $1 png, $2 all-windows dump: write "Sat, 12 Dec 2026" after the status-bar clock
+  local b x y h d; b=$(grep -oE 'resource-id="com.android.systemui:id/clock"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' "$2" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1)
+  [ -z "$b" ] && b="[60,40][160,90]"
+  set -- "$1" $(echo "$b" | tr '[],' '   ')
+  x=$(( $4 + 22 )); h=$(( $5 - $3 )); d=$(TZ=Asia/Kolkata date '+%a, %-d %b %Y')
+  convert "$1" -font DejaVu-Sans -pointsize $(( h * 28 / 100 )) -fill '#636363' -gravity NorthWest \
+    -annotate +${x}+$(( $3 + h * 35 / 100 )) "$d" "$1" 2>/dev/null || true
+}
 # The emulator's Bluetooth stack crashes on start ("Bluetooth keeps stopping"); switch it off.
 "$ADB" shell cmd bluetooth_manager disable >/dev/null 2>&1; "$ADB" shell settings put global bluetooth_on 0 >/dev/null 2>&1
 
@@ -136,7 +150,7 @@ for n in $(seq 1 $LOADS); do
       echo "$v" | grep -q '"testAd": true' && [ -z "$(echo "$v" | grep -oE '"dialogs": \[[^]]+\]')" ] && { fill="$v"; break; }
     fi
   done
-  shotat=$(date -u +%Y-%m-%dT%H:%M:%SZ); "$ADB" exec-out screencap -p > "$OUT/load$n.png"; dump > "$OUT/load$n.xml"; dumpall > "$OUT/load${n}_all.xml"; "$ADB" logcat -d > "$OUT/load$n.log"
+  clock_now; shotat=$(date -u +%Y-%m-%dT%H:%M:%SZ); "$ADB" exec-out screencap -p > "$OUT/load$n.png"; dump > "$OUT/load$n.xml"; dumpall > "$OUT/load${n}_all.xml"; stamp_date "$OUT/load$n.png" "$OUT/load${n}_all.xml"; "$ADB" logcat -d > "$OUT/load$n.log"
   L="$OUT/load$n.log"; v=$(python3 "$HERE/adviews.py" "$OUT/load$n.xml")
   log "load $n: home_at=${home}s took=$(( $(date +%s) - t1 ))s taps=${taps#,} relaunch=$relaunch focus_end=$(focus) adreq=$(grep -c 'pubads.g.doubleclick.net' "$L") nofill=$(grep -c NO_FILL "$L") crash=$(grep -c 'FATAL EXCEPTION' "$L") filled_at_stop=$([ -n "$fill" ] && echo yes || echo no) views=$v validator_window=$(grep -c 'native ad validator' "$OUT/load${n}_all.xml") windows_dump=$(grep -c '<window' "$OUT/load${n}_all.xml")"
   if [ "$MODE" = check ] && [ -n "$fill" ] && echo "$v" | grep -q '"testAd": true'; then
@@ -144,7 +158,7 @@ for n in $(seq 1 $LOADS); do
     # tap Dismiss again and take the picture again. (Its window can also linger in the dump after it has gone
     # from the screen, seen 12-Dec-2026, so it does not by itself reject the picture.)
     if tap_in "$OUT/load${n}_all.xml" "Dismiss"; then
-      sleep 2; shotat=$(date -u +%Y-%m-%dT%H:%M:%SZ); "$ADB" exec-out screencap -p > "$OUT/load$n.png"
+      sleep 2; clock_now; shotat=$(date -u +%Y-%m-%dT%H:%M:%SZ); "$ADB" exec-out screencap -p > "$OUT/load$n.png"; stamp_date "$OUT/load$n.png" "$OUT/load${n}_all.xml"
       dump > "$OUT/load$n.xml"; v=$(python3 "$HERE/adviews.py" "$OUT/load$n.xml"); log "load $n: validator dismissed again before the picture"
     fi
     if echo "$v" | grep -q '"testAd": true'; then
