@@ -32,7 +32,7 @@ up)
   nohup chisel client --auth "$auth" --keepalive 25s "$url" 127.0.0.1:1080:socks 127.0.0.1:5353:8.8.8.8:53/udp \
     > /tmp/chisel.log 2>&1 &
   echo $! > /tmp/chisel.pid
-  direct=$( [ -f "$HERE/direct-hosts.txt" ] && grep -vE '^\s*(#|$)' "$HERE/direct-hosts.txt" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin]))' || echo '[]')
+  direct=$(python3 -c 'import json,sys,os; p=sys.argv[1]; print(json.dumps([l.strip() for l in open(p)] if os.path.exists(p) else []).replace("\"\", ", ""))' "$HERE/direct-hosts.txt" | python3 -c 'import json,sys; print(json.dumps([h for h in json.load(sys.stdin) if h and not h.startswith("#")] or ["none.invalid"]))')
   cat > /tmp/sb.json <<JSON
 { "log": { "level": "warn", "output": "/tmp/singbox.log" },
   "experimental": { "clash_api": { "external_controller": "127.0.0.1:9090" } },
