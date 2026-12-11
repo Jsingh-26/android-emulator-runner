@@ -17,9 +17,9 @@ log() { echo "[$(date -u +%H:%M:%S)] $*" | tee -a "$OUT/summary.txt"; }
 ipcheck_host() { curl -s --max-time 8 --socks5-hostname 127.0.0.1:1080 'http://ip-api.com/json?fields=countryCode,city,as'; }
 
 if [ "$MODE" = tunnel ]; then
-  "$HERE/net.sh" up "$TUNNEL_URL" "$TUNNEL_AUTH" || { log "FAIL tunnel up"; exit 1; }
+  bash "$HERE/net.sh" up "$TUNNEL_URL" "$TUNNEL_AUTH" || { log "FAIL tunnel up"; exit 1; }
   for i in 1 2 3 4 5; do log "exit ip check $i: $(ipcheck_host)"; sleep 55; done
-  "$HERE/net.sh" down; sleep 2
+  bash "$HERE/net.sh" down; sleep 2
   r=$(ipcheck_host); log "after chisel stopped: '${r}' (empty = fails closed)"
   exit 0
 fi
@@ -36,7 +36,7 @@ ls "$SDK/system-images/android-34/google_apis_playstore/x86_64/system.img" >/dev
 
 RUNAS=""; EXTRA=""
 if [ "$MODE" = full ]; then
-  "$HERE/net.sh" up "$TUNNEL_URL" "$TUNNEL_AUTH" || { log "FAIL tunnel up"; exit 1; }
+  bash "$HERE/net.sh" up "$TUNNEL_URL" "$TUNNEL_AUTH" || { log "FAIL tunnel up"; exit 1; }
   log "host exit ip: $(ipcheck_host)"
   RUNAS="sudo -u emu -H env ANDROID_SDK_ROOT=$SDK ANDROID_HOME=$SDK"
   EXTRA="-dns-server 8.8.8.8"
@@ -97,5 +97,5 @@ for n in $(seq 1 $LOADS); do
   L="$OUT/load$n.log"
   log "load $n: home_at=${home}s skipped_onboarding=$skipped focus_end=$(focus) adreq=$(grep -c 'pubads.g.doubleclick.net' "$L") nofill=$(grep -c NO_FILL "$L") testdev=$(grep -c 'configured as a test device' "$L") inline=$(grep -c 'id/element_inline_banner' "$OUT/load$n.xml") banner=$(grep -c 'id/home_banner' "$OUT/load$n.xml")"
 done
-[ "$MODE" = full ] && "$HERE/net.sh" down
+[ "$MODE" = full ] && bash "$HERE/net.sh" down
 exit 0
