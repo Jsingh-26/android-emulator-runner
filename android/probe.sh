@@ -65,9 +65,22 @@ done
 log "boot took $(( $(date +%s) - t0 ))s"
 
 if [ "$MODE" = full ]; then
-  g=$("$ADB" shell 'printf "GET /json?fields=countryCode,city,as HTTP/1.0\r\nHost: ip-api.com\r\n\r\n" | nc -w 8 ip-api.com 80' | tail -1)
+  q='printf "GET /json?fields=countryCode,city,as HTTP/1.0\r\nHost: ip-api.com\r\n\r\n"'
+  g=""
+  for i in $(seq 1 18); do   # the guest's network comes up a little after boot_completed
+    g=$("$ADB" shell "$q | nc ip-api.com 80" 2>&1 | tail -1)
+    echo "$g" | grep -q countryCode && break
+    [ $i = 6 ] && log "guest by name empty so far; by IP: $("$ADB" shell "$q | nc 208.95.112.1 80" 2>&1 | tail -1)"
+    sleep 5
+  done
   log "guest exit ip: $g"
-  echo "$g" | grep -q '"countryCode":"IN"' || { log "FAIL guest ip not IN, crex not opened"; exit 1; }
+  if ! echo "$g" | grep -q '"countryCode":"IN"'; then
+    log "FAIL guest ip not IN, crex not opened. Diagnostics:"
+    { echo "--- guest net"; "$ADB" shell 'ip route; getprop net.dns1; dumpsys connectivity | grep -m3 -iE "NetworkAgentInfo|VALIDATED"' 2>&1
+      echo "--- nat"; sudo iptables -t nat -L OUTPUT -v -n; echo "--- filter"; sudo iptables -L OUTPUT -v -n
+      echo "--- redsocks"; tail -5 /tmp/redsocks.log; echo "--- chisel"; tail -8 /tmp/chisel.log | sed 's/crex:[^ @]*/crex:***/g'; } >> "$OUT/summary.txt" 2>&1
+    exit 1
+  fi
   log "reject counter: $(sudo iptables -L OUTPUT -v -n | grep REJECT | awk '{print $1" pkts"}')"
 fi
 
