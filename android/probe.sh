@@ -123,7 +123,7 @@ for n in $(seq 1 $LOADS); do
     sleep 4; f=$(focus); dump > "$X"
     [ "$f" = HomeActivity ] && [ $home = 0 ] && home=$(( $(date +%s) - t1 ))
     for t in "Close app" "Skip for now" "Consent" "Dismiss"; do tap_in "$X" "$t" && taps="$taps,$t"; done
-    if [ $home != 0 ] && [ "$f" != HomeActivity ] && ! echo "$f" | grep -qiE 'cricketexchange|Activity$' && [ $relaunch -lt 2 ]; then
+    if [ $home != 0 ] && ! "$ADB" shell dumpsys window | grep -m1 mCurrentFocus | grep -q cricketexchange && [ $relaunch -lt 2 ]; then
       relaunch=$((relaunch+1)); "$ADB" shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; continue
     fi
     v=$(python3 "$HERE/adviews.py" "$X")
