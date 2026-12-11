@@ -18,11 +18,11 @@ j=$(curl -s --max-time 30 "${H[@]}" "$API?op=job&job=$JOB")
 url=$(echo "$j" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("url",""))' 2>/dev/null)
 auth=$(echo "$j" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("auth",""))' 2>/dev/null)
 [ -n "$auth" ] && echo "::add-mask::$auth" && echo "::add-mask::${auth#crex:}"
-if [ -z "$url" ] || [ -z "$auth" ]; then problem="runner could not get job $JOB from the checker"; echo "$problem"; exit 1; fi
+if [ -z "$url" ] || [ -z "$auth" ]; then problem="runner could not get job $JOB from the checker"; echo "could not get the job"; exit 1; fi
 MODE=check OUT="$OUT" TUNNEL_URL="$url" TUNNEL_AUTH="$auth" bash "$HERE/probe.sh"; rc=$?
 if [ ! -f "$OUT/best.png" ]; then
   problem="no filled ad view in 3 crex loads (exit $rc): $(grep -E 'FAIL|load [0-9]' "$OUT/summary.txt" | tail -4 | cut -c1-200 | tr '\n' ' ')"
-  echo "$problem"; exit 0
+  echo "no filled ad view in 3 loads"; exit 0
 fi
 img="$OUT/best.png"
 command -v convert >/dev/null && convert "$img" -quality 85 "$OUT/best.jpg" && img="$OUT/best.jpg"
@@ -32,6 +32,7 @@ print(json.dumps({"image": base64.b64encode(open(sys.argv[1], "rb").read()).deco
                   "views": json.load(open(sys.argv[2])), "at": open(sys.argv[3]).read().strip()}))
 PY
 r=$(curl -s --max-time 90 "${H[@]}" -H 'content-type: application/json' -X POST "$API?op=capture&job=$JOB" --data @"$OUT/capture.json")
-echo "capture: $(echo "$r" | python3 -c 'import json,sys; d=json.load(sys.stdin); print({k: d.get(k) for k in ("matchedRules","filled","error")})' 2>&1)"
+# Public log: counts only, no rule names.
+echo "capture: $(echo "$r" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("rules matched:", len(d.get("matchedRules") or []), "filled:", d.get("filled"), "error:", bool(d.get("error")))' 2>&1)"
 echo "$r" | grep -q '"error"' && problem="capture upload failed: $(echo "$r" | cut -c1-200)"
 exit 0

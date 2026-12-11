@@ -138,8 +138,17 @@ for n in $(seq 1 $LOADS); do
   shotat=$(date -u +%Y-%m-%dT%H:%M:%SZ); "$ADB" exec-out screencap -p > "$OUT/load$n.png"; dump > "$OUT/load$n.xml"; dumpall > "$OUT/load${n}_all.xml"; "$ADB" logcat -d > "$OUT/load$n.log"
   L="$OUT/load$n.log"; v=$(python3 "$HERE/adviews.py" "$OUT/load$n.xml")
   log "load $n: home_at=${home}s took=$(( $(date +%s) - t1 ))s taps=${taps#,} relaunch=$relaunch focus_end=$(focus) adreq=$(grep -c 'pubads.g.doubleclick.net' "$L") nofill=$(grep -c NO_FILL "$L") crash=$(grep -c 'FATAL EXCEPTION' "$L") filled_at_stop=$([ -n "$fill" ] && echo yes || echo no) views=$v validator_window=$(grep -c 'native ad validator' "$OUT/load${n}_all.xml") windows_dump=$(grep -c '<window' "$OUT/load${n}_all.xml")"
-  if [ "$MODE" = check ] && echo "$v" | grep -q '"testAd": true'; then
-    cp "$OUT/load$n.png" "$OUT/best.png"; echo "$v" > "$OUT/best.json"; echo "$shotat" > "$OUT/best.at"; break
+  if [ "$MODE" = check ] && [ -n "$fill" ] && echo "$v" | grep -q '"testAd": true'; then
+    # The validator pop-up is its own window and can come back after Dismiss. If it is in the all-windows dump,
+    # tap Dismiss again and take the picture again. (Its window can also linger in the dump after it has gone
+    # from the screen, seen 12-Dec-2026, so it does not by itself reject the picture.)
+    if tap_in "$OUT/load${n}_all.xml" "Dismiss"; then
+      sleep 2; shotat=$(date -u +%Y-%m-%dT%H:%M:%SZ); "$ADB" exec-out screencap -p > "$OUT/load$n.png"
+      dump > "$OUT/load$n.xml"; v=$(python3 "$HERE/adviews.py" "$OUT/load$n.xml"); log "load $n: validator dismissed again before the picture"
+    fi
+    if echo "$v" | grep -q '"testAd": true'; then
+      cp "$OUT/load$n.png" "$OUT/best.png"; echo "$v" > "$OUT/best.json"; echo "$shotat" > "$OUT/best.at"; break
+    fi
   fi
 done
 [ "$TUN" = 1 ] && bash "$HERE/net.sh" down

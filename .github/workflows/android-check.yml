@@ -26,3 +26,13 @@ jobs:
           GH_TOKEN: ${{ secrets.CREX_APK_TOKEN }}
           OUT: ${{ runner.temp }}/out
         run: bash android/check.sh
+      - name: Stop the tunnel (also on cancel or timeout)
+        if: always()
+        env:
+          JOB: ${{ inputs.job }}
+          CREX_SECRET: ${{ secrets.CREX_SECRET }}
+          CREX_BYPASS: ${{ secrets.CREX_BYPASS }}
+        run: >
+          curl -s --max-time 60 -H "x-crex-secret: $CREX_SECRET" -H "x-vercel-protection-bypass: $CREX_BYPASS"
+          -H 'content-type: application/json' -X POST
+          "https://crex-jsingh-26s-projects.vercel.app/api/android?op=stop&job=$JOB" --data '{}' > /dev/null || true
