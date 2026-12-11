@@ -97,28 +97,36 @@ mkdir -p apk && gh release download crex-apk-26.12.02 --repo Jsingh-26/crex --di
 "$ADB" shell pm grant $PKG android.permission.POST_NOTIFICATIONS
 log "crex installed: $("$ADB" shell dumpsys package $PKG | grep -m1 versionName | tr -d '\r ')"
 
-focus() { "$ADB" shell dumpsys window | grep -m1 mCurrentFocus | grep -oE '[A-Za-z.]+/[A-Za-z.]+' | sed 's#.*/##'; }
+focus() { local f; f=$("$ADB" shell dumpsys window | grep -m1 mCurrentFocus | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_.]+' | head -1); echo "${f##*.}"; }
 dump() { "$ADB" shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; "$ADB" exec-out cat /sdcard/u.xml; }
-tap_text() { # tap the centre of the first node whose text matches $1 (onboarding only, never an ad)
-  local b; b=$(dump | grep -oE "text=\"$1\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1)
+tap_in() { # tap the centre of the first node whose text is exactly $2 in dump file $1 (dialogs only, never an ad)
+  local b; b=$(grep -oE "text=\"$2\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" "$1" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1)
   [ -z "$b" ] && return 1
-  set -- $(echo "$b" | tr '[],' '   '); "$ADB" shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 ))
+  set -- $(echo "$b" | tr '[],' '   '); "$ADB" shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 2
 }
+# The emulator's Bluetooth stack crashes on start ("Bluetooth keeps stopping"); switch it off.
+"$ADB" shell cmd bluetooth_manager disable >/dev/null 2>&1; "$ADB" shell settings put global bluetooth_on 0 >/dev/null 2>&1
 
 LOADS=$([ "$MODE" = full ] && echo 3 || echo 1)
 for n in $(seq 1 $LOADS); do
   "$ADB" shell am force-stop $PKG; "$ADB" logcat -c
   "$ADB" shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
-  home=0; skipped=no
-  for i in $(seq 1 18); do
-    sleep 5; f=$(focus)
-    [ "$f" = "HomeActivity" ] && { home=$((i*5)); break; }
-    tap_text "Skip for now" && skipped=yes
+  home=0; taps=""; relaunch=0; fill=""; t1=$(date +%s); X="$OUT/cur.xml"
+  # Up to 150 s: answer dialogs (owner, 11-Dec-2026: tap "Consent"; skip onboarding; dismiss the test-device
+  # validator; close a crashed system app), and stop as soon as an ad view shows its "Test Ad" stamp.
+  while [ $(( $(date +%s) - t1 )) -lt 150 ]; do
+    sleep 4; f=$(focus); dump > "$X"
+    [ "$f" = HomeActivity ] && [ $home = 0 ] && home=$(( $(date +%s) - t1 ))
+    for t in "Close app" "Skip for now" "Consent" "Dismiss"; do tap_in "$X" "$t" && taps="$taps,$t"; done
+    if [ $home != 0 ] && [ "$f" != HomeActivity ] && ! echo "$f" | grep -qiE 'cricketexchange|Activity$' && [ $relaunch -lt 2 ]; then
+      relaunch=$((relaunch+1)); "$ADB" shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; continue
+    fi
+    v=$(python3 "$HERE/adviews.py" "$X")
+    if echo "$v" | grep -q '"testAd": true' && [ -z "$(echo "$v" | grep -oE '"dialogs": \[[^]]+\]')" ]; then fill="$v"; sleep 3; break; fi
   done
-  sleep 60
   "$ADB" exec-out screencap -p > "$OUT/load$n.png"; dump > "$OUT/load$n.xml"; "$ADB" logcat -d > "$OUT/load$n.log"
-  L="$OUT/load$n.log"
-  log "load $n: home_at=${home}s skipped_onboarding=$skipped focus_end=$(focus) adreq=$(grep -c 'pubads.g.doubleclick.net' "$L") nofill=$(grep -c NO_FILL "$L") testdev=$(grep -c 'configured as a test device' "$L") inline=$(grep -c 'id/element_inline_banner' "$OUT/load$n.xml") banner=$(grep -c 'id/home_banner' "$OUT/load$n.xml")"
+  L="$OUT/load$n.log"; v=$(python3 "$HERE/adviews.py" "$OUT/load$n.xml")
+  log "load $n: home_at=${home}s took=$(( $(date +%s) - t1 ))s taps=${taps#,} relaunch=$relaunch focus_end=$(focus) adreq=$(grep -c 'pubads.g.doubleclick.net' "$L") nofill=$(grep -c NO_FILL "$L") crash=$(grep -c 'FATAL EXCEPTION' "$L") filled_at_stop=$([ -n "$fill" ] && echo yes || echo no) views=$v"
 done
 [ "$MODE" = full ] && bash "$HERE/net.sh" down
 exit 0
