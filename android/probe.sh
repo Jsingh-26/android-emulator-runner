@@ -29,7 +29,10 @@ log "nproc=$(nproc) mem=$(free -m | awk '/Mem:/{print $2" MB total, "$7" MB avai
 echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
 sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
 yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1
-"$SDK/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" "$IMG" >/dev/null 2>&1 || { log "FAIL sdkmanager"; exit 1; }
+SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+"$SM" "emulator" "platform-tools" "$IMG" > "$OUT/sdkmanager.log" 2>&1 \
+  || "$SM" "emulator" "platform-tools" "${IMG//;//}" >> "$OUT/sdkmanager.log" 2>&1 || { log "FAIL sdkmanager"; exit 1; }
+ls "$SDK/system-images/android-34/google_apis_playstore/x86_64/system.img" >/dev/null 2>&1 || { log "FAIL system image missing"; exit 1; }
 
 RUNAS=""; EXTRA=""
 if [ "$MODE" = full ]; then
@@ -40,14 +43,16 @@ if [ "$MODE" = full ]; then
   sudo chmod o+rx "$SDK" 2>/dev/null || true
 fi
 AVDHOME=$([ "$MODE" = full ] && echo /home/emu/.android/avd || echo "$HOME/.android/avd")
-echo no | $RUNAS "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n crex -k "$IMG" -d pixel_6 --force >/dev/null
+$RUNAS mkdir -p "$AVDHOME"
+echo no | $RUNAS env ANDROID_AVD_HOME="$AVDHOME" "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n crex -k "$IMG" -d pixel_6 --force > "$OUT/avdmanager.log" 2>&1
+[ -f "$AVDHOME/crex.ini" ] || { log "FAIL avd not created"; cat "$OUT/avdmanager.log" | tail -5 | tee -a "$OUT/summary.txt"; exit 1; }
 CFG="$AVDHOME/crex.avd/config.ini"
 $RUNAS sed -i 's/^hw.ramSize=.*/hw.ramSize=4096/; s/^PlayStore.enabled=.*/PlayStore.enabled=yes/' "$CFG"
 
 t0=$(date +%s)
-$RUNAS nohup "$SDK/emulator/emulator" -avd crex -no-window -no-audio -no-boot-anim -no-snapshot \
+$RUNAS env ANDROID_AVD_HOME="$AVDHOME" nohup "$SDK/emulator/emulator" -avd crex -no-window -no-audio -no-boot-anim -no-snapshot \
   -gpu swiftshader_indirect -timezone Asia/Kolkata -memory 4096 $EXTRA > "$OUT/emulator.log" 2>&1 &
-"$ADB" wait-for-device
+timeout 300 "$ADB" wait-for-device || { log "FAIL no device after 5 min"; tail -5 "$OUT/emulator.log" | tee -a "$OUT/summary.txt"; exit 1; }
 until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
   sleep 5; [ $(( $(date +%s) - t0 )) -gt 600 ] && { log "FAIL boot over 10 min"; exit 1; }
 done
