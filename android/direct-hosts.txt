@@ -1,2 +1,5 @@
-# Hosts the emulator reaches directly from the runner instead of through the Mumbai tunnel (domain suffixes, one per
-# line). Only heavy media that does not decide which ad is shown. Empty = everything through Mumbai.
+# Reached straight from the runner, not through Mumbai (domain suffixes). Static files only; they do not decide
+# which ad is shown. Measured 12-Dec-2026: about 100 MB a run.
+gstatic.com
+storage.googleapis.com
+tenor.com

@@ -2,7 +2,8 @@
 # Tunnel for the Android emulator on a GitHub Actions runner (Linux, root via sudo).
 # Every TCP connection from the user `emu` (who runs the emulator) is redirected to sing-box, which reads the host
 # name (TLS SNI / HTTP Host) and sends it either through chisel SOCKS5 to the Vercel bom1 sandbox (Mumbai, the
-# default) or, for heavy media hosts in DIRECT_HOSTS (file android/direct-hosts.txt), straight from the runner.
+# default) or, for static files in android/direct-hosts.txt, straight from the runner; hosts in
+# android/block-hosts.txt (Google Play update downloads) are refused.
 # DNS (UDP 53) goes to chisel's UDP forward, resolved from Mumbai. Anything else from `emu` is rejected, so with no
 # tunnel the emulator has no network at all (fails closed; QUIC falls back to TCP).
 # sing-box's local API (127.0.0.1:9090) lists live connections with bytes, for measuring (android/hosts.py).
@@ -32,7 +33,8 @@ up)
   nohup chisel client --auth "$auth" --keepalive 25s "$url" 127.0.0.1:1080:socks 127.0.0.1:5353:8.8.8.8:53/udp \
     > /tmp/chisel.log 2>&1 &
   echo $! > /tmp/chisel.pid
-  direct=$(python3 -c 'import json,sys,os; p=sys.argv[1]; print(json.dumps([l.strip() for l in open(p)] if os.path.exists(p) else []).replace("\"\", ", ""))' "$HERE/direct-hosts.txt" | python3 -c 'import json,sys; print(json.dumps([h for h in json.load(sys.stdin) if h and not h.startswith("#")] or ["none.invalid"]))')
+  hostlist() { python3 -c 'import json,sys,os; p=sys.argv[1]; L=[l.split("#")[0].strip() for l in open(p)] if os.path.exists(p) else []; print(json.dumps([h for h in L if h] or ["none.invalid"]))' "$1"; }
+  direct=$(hostlist "$HERE/direct-hosts.txt"); block=$(hostlist "$HERE/block-hosts.txt")
   cat > /tmp/sb.json <<JSON
 { "log": { "level": "warn", "output": "/tmp/singbox.log" },
   "experimental": { "clash_api": { "external_controller": "127.0.0.1:9090" } },
@@ -40,6 +42,7 @@ up)
   "outbounds": [ { "type": "socks", "tag": "mumbai", "server": "127.0.0.1", "server_port": 1080, "version": "5" },
                  { "type": "direct", "tag": "direct" } ],
   "route": { "rules": [ { "action": "sniff", "timeout": "500ms" },
+                        { "domain_suffix": $block, "action": "reject" },
                         { "domain_suffix": $direct, "outbound": "direct" } ],
              "final": "mumbai" } }
 JSON
