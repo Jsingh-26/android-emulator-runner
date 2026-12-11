@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Tunnel for the Android emulator on a GitHub Actions runner (Linux, root via sudo).
-# Every TCP connection from the user `emu` (who runs the emulator) goes through redsocks -> chisel SOCKS5 -> the
-# Vercel bom1 sandbox; its DNS (UDP 53) goes to chisel's UDP forward, resolved from Mumbai. Anything else from `emu`
-# is rejected, so with no tunnel the emulator has no network at all (fails closed; QUIC falls back to TCP).
+# Every TCP connection from the user `emu` (who runs the emulator) is redirected to sing-box, which reads the host
+# name (TLS SNI / HTTP Host) and sends it either through chisel SOCKS5 to the Vercel bom1 sandbox (Mumbai, the
+# default) or, for heavy media hosts in DIRECT_HOSTS (file android/direct-hosts.txt), straight from the runner.
+# DNS (UDP 53) goes to chisel's UDP forward, resolved from Mumbai. Anything else from `emu` is rejected, so with no
+# tunnel the emulator has no network at all (fails closed; QUIC falls back to TCP).
+# sing-box's local API (127.0.0.1:9090) lists live connections with bytes, for measuring (android/hosts.py).
 # Usage: net.sh up <tunnel-url> <user:pass>   |   net.sh down
 set -euo pipefail
 CHISEL_VER=1.12.0
 CHISEL_SHA=f3f180f1d93aa72cce4e6386f98cc06569a0146fbd65eb4423cf83e6434bcfe6
+SB_VER=1.14.9
+SB_SHA=24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
 case "${1:-}" in
 up)
@@ -16,16 +22,31 @@ up)
     echo "${CHISEL_SHA}  /tmp/chisel.gz" | sha256sum -c -
     gunzip -f /tmp/chisel.gz && sudo install -m 755 /tmp/chisel /usr/local/bin/chisel
   fi
-  command -v redsocks >/dev/null || sudo apt-get install -y -qq redsocks >/dev/null
+  if ! command -v sing-box >/dev/null; then
+    curl -sSfL -o /tmp/sb.tgz "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-amd64.tar.gz"
+    echo "${SB_SHA}  /tmp/sb.tgz" | sha256sum -c -
+    tar -xzf /tmp/sb.tgz -C /tmp && sudo install -m 755 /tmp/sing-box-${SB_VER}-linux-amd64/sing-box /usr/local/bin/sing-box
+  fi
   id emu >/dev/null 2>&1 || sudo useradd -m -G kvm emu
   # SOCKS5 on 1080, DNS on 5353/udp (resolved by 8.8.8.8 from the sandbox).
   nohup chisel client --auth "$auth" --keepalive 25s "$url" 127.0.0.1:1080:socks 127.0.0.1:5353:8.8.8.8:53/udp \
     > /tmp/chisel.log 2>&1 &
   echo $! > /tmp/chisel.pid
-  printf 'base { log_debug = off; log_info = on; log = "file:/tmp/redsocks.log"; daemon = on; redirector = iptables; }\nredsocks { local_ip = 127.0.0.1; local_port = 12345; ip = 127.0.0.1; port = 1080; type = socks5; }\n' \
-    | sudo tee /etc/redsocks-crex.conf >/dev/null
-  sudo pkill redsocks || true
-  sudo redsocks -c /etc/redsocks-crex.conf
+  direct=$( [ -f "$HERE/direct-hosts.txt" ] && grep -vE '^\s*(#|$)' "$HERE/direct-hosts.txt" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin]))' || echo '[]')
+  cat > /tmp/sb.json <<JSON
+{ "log": { "level": "warn", "output": "/tmp/singbox.log" },
+  "experimental": { "clash_api": { "external_controller": "127.0.0.1:9090" } },
+  "inbounds": [ { "type": "redirect", "tag": "redir", "listen": "127.0.0.1", "listen_port": 12345 } ],
+  "outbounds": [ { "type": "socks", "tag": "mumbai", "server": "127.0.0.1", "server_port": 1080, "version": "5" },
+                 { "type": "direct", "tag": "direct" } ],
+  "route": { "rules": [ { "action": "sniff", "timeout": "500ms" },
+                        { "domain_suffix": $direct, "outbound": "direct" } ],
+             "final": "mumbai" } }
+JSON
+  sing-box check -c /tmp/sb.json
+  sudo pkill -x sing-box || true
+  sudo nohup sing-box run -c /tmp/sb.json > /tmp/singbox.out 2>&1 &
+  sleep 1
   sudo iptables -t nat -A OUTPUT -m owner --uid-owner emu -p tcp ! -d 127.0.0.0/8 -j REDIRECT --to-ports 12345
   sudo iptables -t nat -A OUTPUT -m owner --uid-owner emu -p udp --dport 53 -j REDIRECT --to-ports 5353
   sudo sysctl -qw net.ipv4.conf.all.route_localnet=1
@@ -41,7 +62,7 @@ up)
   ;;
 down)
   [ -f /tmp/chisel.pid ] && kill "$(cat /tmp/chisel.pid)" 2>/dev/null || true
-  sudo pkill redsocks || true
+  sudo pkill -x sing-box || true
   ;;
 *) echo "usage: net.sh up <url> <user:pass> | down"; exit 2 ;;
 esac

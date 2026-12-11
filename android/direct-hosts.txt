@@ -1,0 +1,2 @@
+# Hosts the emulator reaches directly from the runner instead of through the Mumbai tunnel (domain suffixes, one per
+# line). Only heavy media that does not decide which ad is shown. Empty = everything through Mumbai.

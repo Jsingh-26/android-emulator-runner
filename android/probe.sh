@@ -44,7 +44,7 @@ if [ "$TUN" = 1 ]; then
   # The same path the emulator will use: user emu, plain HTTP, DNS through the redirect. Must exit from Mumbai.
   e=$(sudo -u emu curl -s --max-time 15 'http://ip-api.com/json?fields=countryCode,city,as' 2>&1)
   log "user emu exit ip (iptables path): ${e:-empty}"
-  echo "$e" | grep -q '"countryCode":"IN"' || { log "FAIL iptables path"; { sudo iptables -t nat -L OUTPUT -v -n; sudo iptables -L OUTPUT -v -n; tail -5 /tmp/redsocks.log; } >> "$OUT/summary.txt" 2>&1; exit 1; }
+  echo "$e" | grep -q '"countryCode":"IN"' || { log "FAIL iptables path"; { sudo iptables -t nat -L OUTPUT -v -n; sudo iptables -L OUTPUT -v -n; tail -5 /tmp/singbox.log /tmp/singbox.out; } >> "$OUT/summary.txt" 2>&1; exit 1; }
   RUNAS="sudo -u emu -H env ANDROID_SDK_ROOT=$SDK ANDROID_HOME=$SDK"
   EXTRA="-dns-server 8.8.8.8"
   sudo chmod o+rx "$SDK" 2>/dev/null || true
@@ -85,9 +85,10 @@ if [ "$TUN" = 1 ]; then
     log "FAIL guest ip not IN, crex not opened. Diagnostics:"
     { echo "--- guest net"; "$ADB" shell 'ip route; getprop net.dns1; dumpsys connectivity | grep -m3 -iE "NetworkAgentInfo|VALIDATED"' 2>&1
       echo "--- nat"; sudo iptables -t nat -L OUTPUT -v -n; echo "--- filter"; sudo iptables -L OUTPUT -v -n
-      echo "--- redsocks"; tail -5 /tmp/redsocks.log; echo "--- chisel"; tail -8 /tmp/chisel.log | sed 's/crex:[^ @]*/crex:***/g'; } >> "$OUT/summary.txt" 2>&1
+      echo "--- redsocks"; tail -5 /tmp/singbox.log /tmp/singbox.out; echo "--- chisel"; tail -8 /tmp/chisel.log | sed 's/crex:[^ @]*/crex:***/g'; } >> "$OUT/summary.txt" 2>&1
     exit 1
   fi
+  python3 "$HERE/hosts.py" "$OUT/hosts.json" > "$OUT/hosts.txt" 2>&1 & METER=$!
   log "reject counter: $(sudo iptables -L OUTPUT -v -n | grep REJECT | awk '{print $1" pkts"}')"
 fi
 
@@ -151,5 +152,6 @@ for n in $(seq 1 $LOADS); do
     fi
   fi
 done
+if [ -n "${METER:-}" ]; then kill -TERM $METER 2>/dev/null; sleep 3; log "$(cat "$OUT/hosts.txt" | head -14)"; fi
 [ "$TUN" = 1 ] && bash "$HERE/net.sh" down
 exit 0
