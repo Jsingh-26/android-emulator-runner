@@ -99,6 +99,8 @@ log "crex installed: $("$ADB" shell dumpsys package $PKG | grep -m1 versionName 
 
 focus() { local f; f=$("$ADB" shell dumpsys window | grep -m1 mCurrentFocus | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_.]+' | head -1); echo "${f##*.}"; }
 dump() { "$ADB" shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; "$ADB" exec-out cat /sdcard/u.xml; }
+# All windows (pop-ups such as the test-device native ad validator are their own window); falls back to the app window.
+dumpall() { "$ADB" shell uiautomator dump --windows /sdcard/w.xml >/dev/null 2>&1 && "$ADB" exec-out cat /sdcard/w.xml || dump; }
 tap_in() { # tap the centre of the first node whose text is exactly $2 in dump file $1 (dialogs only, never an ad)
   local b; b=$(grep -oE "text=\"$2\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" "$1" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1)
   [ -z "$b" ] && return 1
@@ -122,11 +124,17 @@ for n in $(seq 1 $LOADS); do
       relaunch=$((relaunch+1)); "$ADB" shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; continue
     fi
     v=$(python3 "$HERE/adviews.py" "$X")
-    if echo "$v" | grep -q '"testAd": true' && [ -z "$(echo "$v" | grep -oE '"dialogs": \[[^]]+\]')" ]; then fill="$v"; sleep 3; break; fi
+    if echo "$v" | grep -q '"testAd": true'; then
+      # Give pop-ups time to appear over the ad, answer them, then check again on a fresh dump before the picture.
+      sleep 4; dumpall > "$OUT/win.xml"
+      for t in "Dismiss" "Consent" "Close app"; do tap_in "$OUT/win.xml" "$t" && taps="$taps,$t+"; done
+      dump > "$X"; v=$(python3 "$HERE/adviews.py" "$X")
+      echo "$v" | grep -q '"testAd": true' && [ -z "$(echo "$v" | grep -oE '"dialogs": \[[^]]+\]')" ] && { fill="$v"; break; }
+    fi
   done
-  "$ADB" exec-out screencap -p > "$OUT/load$n.png"; dump > "$OUT/load$n.xml"; "$ADB" logcat -d > "$OUT/load$n.log"
+  "$ADB" exec-out screencap -p > "$OUT/load$n.png"; dump > "$OUT/load$n.xml"; dumpall > "$OUT/load${n}_all.xml"; "$ADB" logcat -d > "$OUT/load$n.log"
   L="$OUT/load$n.log"; v=$(python3 "$HERE/adviews.py" "$OUT/load$n.xml")
-  log "load $n: home_at=${home}s took=$(( $(date +%s) - t1 ))s taps=${taps#,} relaunch=$relaunch focus_end=$(focus) adreq=$(grep -c 'pubads.g.doubleclick.net' "$L") nofill=$(grep -c NO_FILL "$L") crash=$(grep -c 'FATAL EXCEPTION' "$L") filled_at_stop=$([ -n "$fill" ] && echo yes || echo no) views=$v"
+  log "load $n: home_at=${home}s took=$(( $(date +%s) - t1 ))s taps=${taps#,} relaunch=$relaunch focus_end=$(focus) adreq=$(grep -c 'pubads.g.doubleclick.net' "$L") nofill=$(grep -c NO_FILL "$L") crash=$(grep -c 'FATAL EXCEPTION' "$L") filled_at_stop=$([ -n "$fill" ] && echo yes || echo no) views=$v validator_window=$(grep -c 'native ad validator' "$OUT/load${n}_all.xml") windows_dump=$(grep -c '<window' "$OUT/load${n}_all.xml")"
 done
 [ "$MODE" = full ] && bash "$HERE/net.sh" down
 exit 0
