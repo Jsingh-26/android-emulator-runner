@@ -49,6 +49,12 @@ echo no | $RUNAS env ANDROID_AVD_HOME="$AVDHOME" "$SDK/cmdline-tools/latest/bin/
 CFG="$AVDHOME/crex.avd/config.ini"
 $RUNAS sed -i 's/^hw.ramSize=.*/hw.ramSize=4096/; s/^PlayStore.enabled=.*/PlayStore.enabled=yes/' "$CFG"
 
+# The emulator trusts the adb key of whoever runs it; give user emu the runner's key so adb is authorised.
+if [ "$MODE" = full ]; then
+  "$ADB" start-server >/dev/null 2>&1
+  sudo mkdir -p /home/emu/.android && sudo cp "$HOME"/.android/adbkey "$HOME"/.android/adbkey.pub /home/emu/.android/
+  sudo chown -R emu:emu /home/emu/.android
+fi
 t0=$(date +%s)
 $RUNAS env ANDROID_AVD_HOME="$AVDHOME" nohup "$SDK/emulator/emulator" -avd crex -no-window -no-audio -no-boot-anim -no-snapshot \
   -gpu swiftshader_indirect -timezone Asia/Kolkata -memory 4096 $EXTRA > "$OUT/emulator.log" 2>&1 &
