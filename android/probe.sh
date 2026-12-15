@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Probes for the cloud Android route (docs/future-plan.md, "Cloud Android route"). Runs on a GitHub Actions runner.
-#   MODE=runner  KVM, RAM, emulator boot, crex installed from the release APKs with no Google account (US IP: an empty
-#                ad slot here proves nothing; this only shows whether crex opens).
+#   MODE=runner  KVM, RAM, emulator boot, the app installed from the release APKs with no Google account (US IP: an empty
+#                ad slot here proves nothing; this only shows whether the app opens).
 #   MODE=tunnel  chisel to the bom1 sandbox, no emulator: exit IP through SOCKS, held ~4 min, then fails once stopped.
-#   MODE=full    tunnel + iptables + emulator as user emu: exit IP from inside the guest, then 3 crex loads.
+#   MODE=full    tunnel + iptables + emulator as user emu: exit IP from inside the guest, then 3 app loads.
 #   MODE=check   as full, but stops at the first load with a filled ad view: $OUT/best.png and $OUT/best.json
 #                (the production Android check, android/check.sh).
 # Never taps an ad. Outputs go to $OUT (uploaded as the run artifact).
@@ -51,9 +51,9 @@ if [ "$TUN" = 1 ]; then
 fi
 AVDHOME=$([ "$TUN" = 1 ] && echo /home/emu/.android/avd || echo "$HOME/.android/avd")
 $RUNAS mkdir -p "$AVDHOME"
-echo no | $RUNAS env ANDROID_AVD_HOME="$AVDHOME" "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n crex -k "$IMG" -d pixel_6 --force > "$OUT/avdmanager.log" 2>&1
-[ -f "$AVDHOME/crex.ini" ] || { log "FAIL avd not created"; cat "$OUT/avdmanager.log" | tail -5 | tee -a "$OUT/summary.txt"; exit 1; }
-CFG="$AVDHOME/crex.avd/config.ini"
+echo no | $RUNAS env ANDROID_AVD_HOME="$AVDHOME" "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n testdev -k "$IMG" -d pixel_6 --force > "$OUT/avdmanager.log" 2>&1
+[ -f "$AVDHOME/testdev.ini" ] || { log "FAIL avd not created"; cat "$OUT/avdmanager.log" | tail -5 | tee -a "$OUT/summary.txt"; exit 1; }
+CFG="$AVDHOME/testdev.avd/config.ini"
 $RUNAS sed -i 's/^hw.ramSize=.*/hw.ramSize=4096/; s/^PlayStore.enabled=.*/PlayStore.enabled=yes/' "$CFG"
 
 # The emulator trusts the adb key of whoever runs it; give user emu the runner's key so adb is authorised.
@@ -63,7 +63,7 @@ if [ "$TUN" = 1 ]; then
   sudo chown -R emu:emu /home/emu/.android
 fi
 t0=$(date +%s)
-$RUNAS env ANDROID_AVD_HOME="$AVDHOME" nohup "$SDK/emulator/emulator" -avd crex -no-window -no-audio -no-boot-anim -no-snapshot \
+$RUNAS env ANDROID_AVD_HOME="$AVDHOME" nohup "$SDK/emulator/emulator" -avd testdev -no-window -no-audio -no-boot-anim -no-snapshot \
   -gpu swiftshader_indirect -timezone Asia/Kolkata -memory 4096 $EXTRA > "$OUT/emulator.log" 2>&1 &
 timeout 300 "$ADB" wait-for-device || { log "FAIL no device after 5 min"; tail -5 "$OUT/emulator.log" | tee -a "$OUT/summary.txt"; exit 1; }
 until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
@@ -82,7 +82,7 @@ if [ "$TUN" = 1 ]; then
   done
   log "guest exit ip: $g"
   if ! echo "$g" | grep -q '"countryCode":"IN"'; then
-    log "FAIL guest ip not IN, crex not opened. Diagnostics:"
+    log "FAIL guest ip not IN, app not opened. Diagnostics:"
     { echo "--- guest net"; "$ADB" shell 'ip route; getprop net.dns1; dumpsys connectivity | grep -m3 -iE "NetworkAgentInfo|VALIDATED"' 2>&1
       echo "--- nat"; sudo iptables -t nat -L OUTPUT -v -n; echo "--- filter"; sudo iptables -L OUTPUT -v -n
       echo "--- redsocks"; tail -5 /tmp/singbox.log /tmp/singbox.out; echo "--- chisel"; tail -8 /tmp/chisel.log | sed 's/crex:[^ @]*/crex:***/g'; } >> "$OUT/summary.txt" 2>&1
@@ -92,14 +92,14 @@ if [ "$TUN" = 1 ]; then
   log "reject counter: $(sudo iptables -L OUTPUT -v -n | grep REJECT | awk '{print $1" pkts"}')"
 fi
 
-# crex from the private crex repo release (read-only token secret), checksums verified
-if [ -z "${GH_TOKEN:-}" ]; then log "no CREX_APK_TOKEN secret yet: boot checked, crex not installed"; exit 0; fi
+# the app from a private repo release (read-only token secret), checksums verified
+if [ -z "${GH_TOKEN:-}" ]; then log "no APK token secret yet: boot checked, app not installed"; exit 0; fi
 mkdir -p apk && gh release download crex-apk-26.12.02 --repo Jsingh-26/crex --dir apk --clobber
 (cd apk && sha256sum -c "$HERE/apk.sha256") >> "$OUT/summary.txt" 2>&1 || { log "FAIL apk checksum"; exit 1; }
 "$ADB" install-multiple apk/base.apk apk/split_config.x86_64.apk apk/split_config.xxhdpi.apk >> "$OUT/summary.txt" 2>&1 \
   || { log "FAIL install"; exit 1; }
 "$ADB" shell pm grant $PKG android.permission.POST_NOTIFICATIONS
-log "crex installed: $("$ADB" shell dumpsys package $PKG | grep -m1 versionName | tr -d '\r ')"
+log "app installed: $("$ADB" shell dumpsys package $PKG | grep -m1 versionName | tr -d '\r ')"
 
 focus() { local f; f=$("$ADB" shell dumpsys window | grep -m1 mCurrentFocus | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_.]+' | head -1); echo "${f##*.}"; }
 dump() { "$ADB" shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; "$ADB" exec-out cat /sdcard/u.xml; }
@@ -139,7 +139,7 @@ for n in $(seq 1 $LOADS); do
     sleep 4; f=$(focus); dump > "$X"
     [ "$f" = HomeActivity ] && [ $home = 0 ] && home=$(( $(date +%s) - t1 ))
     for t in "Close app" "Skip for now" "Consent" "Dismiss"; do tap_in "$X" "$t" && taps="$taps,$t"; done
-    if [ $home != 0 ] && ! "$ADB" shell dumpsys window | grep -m1 mCurrentFocus | grep -q cricketexchange && [ $relaunch -lt 2 ]; then
+    if [ $home != 0 ] && ! "$ADB" shell dumpsys window | grep -m1 mCurrentFocus | grep -q "$PKG" && [ $relaunch -lt 2 ]; then
       relaunch=$((relaunch+1)); "$ADB" shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; continue
     fi
     v=$(python3 "$HERE/adviews.py" "$X")

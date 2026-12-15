@@ -1,6 +1,6 @@
 # Probes for the cloud Android route. Started by hand (workflow_dispatch); see android/probe.sh.
 # Public repo: run pages and artifacts are public. The tunnel password is a repo secret (TUNNEL_AUTH), set fresh
-# before each run; the crex APKs stay in the private crex repo and are read with the CREX_APK_TOKEN secret.
+# before each run; the app APKs stay in a private repo and are read with the CREX_APK_TOKEN secret.
 name: android-probe
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ on:
         required: false
 permissions:
   contents: read
-concurrency: crex-android
+concurrency: android-probe
 jobs:
   probe:
     runs-on: ubuntu-24.04

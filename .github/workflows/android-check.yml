@@ -1,16 +1,16 @@
-# The production Android check. Started only by the crex checker (Vercel) with a job id; see android/check.sh.
+# The production Android check. Started only by the checker (Vercel) with a job id; see android/check.sh.
 # Public repo: the run page is public. Secrets stay masked; no artifact is uploaded.
 name: android-check
 on:
   workflow_dispatch:
     inputs:
       job:
-        description: job id from the crex checker
+        description: job id from the checker
         required: true
 permissions:
   contents: read
 concurrency:
-  group: crex-android-check
+  group: android-check
   cancel-in-progress: false
 jobs:
   check:

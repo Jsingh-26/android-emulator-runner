@@ -1,4 +1,4 @@
 # Refused for the emulator (domain suffixes). Google Play update downloads: measured 12-Dec-2026 at about 180 MB a run,
-# and installing them stops crex ("Killing ... due to installPackageLI"). Not used by crex or its ads.
+# and installing them stops the app ("Killing ... due to installPackageLI"). Not used by the app or its ads.
 gvt1.com
 dl.google.com

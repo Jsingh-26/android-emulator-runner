@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Reads a uiautomator dump and prints JSON about crex's two ad views on the Matches home screen:
+# Reads a uiautomator dump and prints JSON about the app's two ad views on the Matches home screen:
 # id/element_inline_banner (in the match list) and id/home_banner (bottom banner). A view counts as filled when
 # a label starting "Test Ad" (the emulator's test-device stamp; native ads put it before their headline)
 # sits inside its bounds.

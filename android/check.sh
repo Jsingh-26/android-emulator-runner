@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# One production Android check, started by the crex checker (Vercel) through workflow_dispatch with a job id.
+# One production Android check, started by the checker (Vercel) through workflow_dispatch with a job id.
 # Gets this job's tunnel from Vercel, runs probe.sh in check mode (emulator behind the Mumbai tunnel, up to
-# 3 crex loads, stops at the first filled ad view), posts the screenshot back, and always tells Vercel to stop
+# 3 app loads, stops at the first filled ad view), posts the screenshot back, and always tells Vercel to stop
 # the tunnel. Secrets: CREX_SECRET (shared with the checker), CREX_BYPASS (Vercel deployment protection).
 # Public repo: nothing secret is echoed; the tunnel password is masked; no artifact is uploaded.
 set -uo pipefail
@@ -21,7 +21,7 @@ auth=$(echo "$j" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("
 if [ -z "$url" ] || [ -z "$auth" ]; then problem="runner could not get job $JOB from the checker"; echo "could not get the job"; exit 1; fi
 MODE=check OUT="$OUT" TUNNEL_URL="$url" TUNNEL_AUTH="$auth" bash "$HERE/probe.sh"; rc=$?
 if [ ! -f "$OUT/best.png" ]; then
-  problem="no filled ad view in 3 crex loads (exit $rc): $(grep -E 'FAIL|load [0-9]' "$OUT/summary.txt" | tail -4 | cut -c1-200 | tr '\n' ' ')"
+  problem="no filled ad view in 3 app loads (exit $rc): $(grep -E 'FAIL|load [0-9]' "$OUT/summary.txt" | tail -4 | cut -c1-200 | tr '\n' ' ')"
   echo "no filled ad view in 3 loads"; exit 0
 fi
 img="$OUT/best.png"
